@@ -1,11 +1,18 @@
-
 services:
   spark:
     build: ./docker/spark
+
     volumes:
       - ./data/bronze:/data/bronze:ro
-      - ./data/silver:/data/silver
-      - ./data/gold:/data/gold
+      - ./data/silver:/data/silver:ro
+      - ./data/gold:/data/gold:ro
       - ./pipelines/spark/jobs:/opt/spark/jobs:ro
+
     environment:
       PYSPARK_PYTHON: python3
+
+      GOLD_DB_HOST: postgres
+      GOLD_DB_PORT: 5432
+      POSTGRES_DB: f1_analytics
+      POSTGRES_USER: f1_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}

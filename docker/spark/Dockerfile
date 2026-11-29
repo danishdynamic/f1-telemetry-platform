@@ -1,4 +1,3 @@
-
 FROM python:3.11-slim
 
 # Java is required by Spark.
@@ -9,8 +8,8 @@ RUN apt-get update && \
 ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
 
-# Install Spark through PySpark.
-RUN pip install --no-cache-dir pyspark==3.5.5
+# Install Spark through PySpark and PostgreSQL driver.
+RUN pip install --no-cache-dir pyspark==3.5.5 psycopg[binary]
 
 WORKDIR /opt/spark
 

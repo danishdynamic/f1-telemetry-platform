@@ -8,3 +8,5 @@ This project focuses on engineering the telemetry data pipeline for Formula 1 ra
 ![Airflow ingestion and PySpark processing](public/Airflow.png)
 
 ![Silver to Gold processing](public/Spark.png)
+
+![gold to postgres processing](public/GoldToPostgres.png)
