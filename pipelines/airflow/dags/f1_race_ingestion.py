@@ -3,9 +3,9 @@ import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import docker
 import pendulum
 import requests
-
 from airflow.decorators import dag, task
 
 
@@ -25,7 +25,7 @@ def _extract_list(payload, key: str) -> list:
 
 @dag(
     dag_id="f1_race_ingestion",
-    description="Sync F1 sessions, save bronze snapshots, ingest drivers and laps, and validate data",
+    description="Sync F1 sessions, save bronze snapshots, ingest drivers and laps, validate data, and run Spark Bronze->Silver->Gold",
     schedule=None,  # Run manually for now
     start_date=pendulum.datetime(2025, 1, 1, tz="UTC"),
     catchup=False,
@@ -34,7 +34,7 @@ def _extract_list(payload, key: str) -> list:
         "retries": 2,
         "retry_delay": timedelta(minutes=2),
     },
-    tags=["f1", "ingestion", "bronze"],
+    tags=["f1", "ingestion", "bronze", "spark"],
 )
 def f1_race_ingestion():
 
@@ -175,19 +175,57 @@ def f1_race_ingestion():
             "performance_records_checked": len(performance),
         }
 
+    @task
+    def run_spark_job(job_name: str):
+        client = docker.from_env()
+
+        # Find the long-running Spark worker.
+        container = client.containers.get("f1-spark-worker")
+
+        result = container.exec_run(
+            ["python", f"/opt/spark/jobs/{job_name}"],
+            demux=True,
+        )
+
+        stdout, stderr = result.output
+
+        if stdout:
+            logging.info(stdout.decode(errors="replace"))
+
+        if stderr:
+            logging.error(stderr.decode(errors="replace"))
+
+        if result.exit_code != 0:
+            raise RuntimeError(
+                f"Spark job {job_name} failed with exit code {result.exit_code}"
+            )
+
+        logging.info("Spark job completed: %s", job_name)
+
     sessions_synced = sync_sessions()
     race_session_key = select_latest_race()
 
     sessions_synced >> race_session_key
 
     bronze_snapshot = save_bronze_snapshot(race_session_key)
-
     ingestion_result = ingest_drivers_and_laps(race_session_key)
     quality_result = validate_ingested_data(race_session_key)
 
     race_session_key >> bronze_snapshot
     bronze_snapshot >> ingestion_result
     ingestion_result >> quality_result
+
+    bronze_to_silver = run_spark_job.override(task_id="bronze_to_silver")(
+        "bronze_to_silver.py"
+    )
+    silver_to_gold = run_spark_job.override(task_id="silver_to_gold")(
+        "silver_to_gold.py"
+    )
+    gold_to_postgres = run_spark_job.override(task_id="gold_to_postgres")(
+        "gold_to_postgres.py"
+    )
+
+    quality_result >> bronze_to_silver >> silver_to_gold >> gold_to_postgres
 
 
 f1_race_ingestion()

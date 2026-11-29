@@ -1,15 +1,12 @@
-
 x-airflow-common: &airflow-common
-  image: apache/airflow:2.11.2
+  build: ./docker/airflow
+  image: f1-airflow:local
 
   environment:
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
-
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://f1_user:${POSTGRES_PASSWORD}@postgres:5432/airflow_meta
-
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
-
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
 
   volumes:
@@ -17,6 +14,7 @@ x-airflow-common: &airflow-common
     - ./pipelines/airflow/logs:/opt/airflow/logs
     - ./pipelines/airflow/plugins:/opt/airflow/plugins
     - ./data/bronze:/opt/airflow/data/bronze
+    - /var/run/docker.sock:/var/run/docker.sock
 
   user: "50000:0"
 

@@ -11,6 +11,8 @@ This project focuses on engineering the telemetry data pipeline for Formula 1 ra
 
 ![gold to postgres processing](public/GoldToPostgres.png)
 
+![Full task processing](public/tasks.png)
+
 ### Dashboard for telemetry data visualization
 
 ![Dashboard for telemetry data visualization](public/dashboard1.png)
