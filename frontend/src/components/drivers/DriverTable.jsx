@@ -21,7 +21,7 @@ function DriverTable({ drivers }) {
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[700px] text-left">
+        <table className="w-full min-w-175 text-left">
           <thead className="bg-white/5 text-xs uppercase tracking-wider text-gray-400">
             <tr>
               <th className="px-4 py-3">Pos</th>

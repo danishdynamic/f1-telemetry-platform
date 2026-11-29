@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 
 import DashboardHeader from "./components/dashboard/DashboardHeader";
@@ -10,13 +9,24 @@ import SectorChart from "./components/charts/SectorChart";
 
 import {
   getSessions,
-  getDriverPerformance,
+  getGoldDriverPerformance,
+  getGoldSessionSummary,
 } from "./services/driverService";
+
+function formatLapTime(seconds) {
+  if (seconds == null || !Number.isFinite(seconds)) return "N/A";
+
+  const minutes = Math.floor(seconds / 60);
+  const remaining = (seconds % 60).toFixed(3);
+
+  return `${minutes}:${remaining.padStart(6, "0")}`;
+}
 
 function App() {
   const [sessions, setSessions] = useState([]);
   const [selectedSession, setSelectedSession] = useState("");
   const [drivers, setDrivers] = useState([]);
+  const [sessionSummary, setSessionSummary] = useState(null);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -35,40 +45,85 @@ function App() {
     loadSessions();
   }, []);
 
-  // Load performance whenever the selected race changes.
+  // Load Gold driver performance and session summary when the race changes.
   useEffect(() => {
     if (!selectedSession) {
       setDrivers([]);
+      setSessionSummary(null);
       return;
     }
 
-    async function loadPerformance() {
+    async function loadSessionAnalytics() {
       setLoading(true);
       setError("");
 
       try {
-        const data = await getDriverPerformance(selectedSession);
-        setDrivers(data.drivers || []);
+        const [perfData, summaryData] = await Promise.all([
+          getGoldDriverPerformance(selectedSession),
+          getGoldSessionSummary(selectedSession),
+        ]);
+
+        const rawList = Array.isArray(perfData)
+          ? perfData
+          : perfData.drivers || [];
+
+        // Map Gold schema fields to the keys expected by DriverTable and SectorChart.
+        const normalizedDrivers = rawList.map((d) => ({
+          ...d,
+          acronym: d.acronym || `#${d.driver_number}`,
+          name: d.name || d.acronym || `Driver #${d.driver_number}`,
+          team: d.team || `Car #${d.driver_number}`,
+          best_lap: d.best_lap ?? d.best_lap_seconds,
+          average_lap: d.average_lap ?? d.average_lap_seconds,
+          lap_count: d.lap_count ?? d.valid_lap_count,
+        }));
+
+        setDrivers(normalizedDrivers);
+
+        const summary = Array.isArray(summaryData)
+          ? summaryData[0] ?? null
+          : summaryData ?? null;
+        setSessionSummary(summary);
       } catch {
         setDrivers([]);
-        setError("Unable to load driver performance.");
+        setSessionSummary(null);
+        setError("Unable to load Gold session analytics.");
       } finally {
         setLoading(false);
       }
     }
 
-    loadPerformance();
+    loadSessionAnalytics();
   }, [selectedSession]);
 
-  const totalLaps = drivers.reduce(
-    (total, driver) => total + driver.lap_count,
-    0
-  );
+  // Prefer sessionSummary values from the backend, falling back to driver list calculations.
+  const driverCount = sessionSummary?.driver_count ?? drivers.length;
+
+  const totalLaps =
+    sessionSummary?.total_valid_laps ??
+    drivers.reduce(
+      (total, driver) =>
+        total + (driver.valid_lap_count ?? driver.lap_count ?? 0),
+      0
+    );
+
+  const validLapTimes = drivers
+    .map((d) => d.best_lap_seconds ?? d.best_lap)
+    .filter((v) => v != null);
+
+  const fastestLapSeconds =
+    sessionSummary?.fastest_lap_seconds ??
+    (validLapTimes.length ? Math.min(...validLapTimes) : null);
+
+  const avgBestLapSeconds =
+    sessionSummary?.avg_best_lap_seconds ??
+    (validLapTimes.length
+      ? validLapTimes.reduce((sum, v) => sum + v, 0) / validLapTimes.length
+      : null);
 
   return (
     <main className="min-h-screen bg-[#101116] px-4 py-8 text-white sm:px-8">
       <div className="mx-auto max-w-7xl space-y-8">
-
         <DashboardHeader />
 
         <div className="max-w-md">
@@ -98,23 +153,35 @@ function App() {
 
         {selectedSession && (
           <>
-            <section className="grid gap-4 sm:grid-cols-2">
+            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <StatCard
                 title="Drivers"
-                value={drivers.length}
+                value={driverCount}
                 description="Drivers with recorded lap data"
               />
 
               <StatCard
                 title="Laps recorded"
                 value={totalLaps}
-                description="Valid recorded laps counted in the API summary"
+                description="Valid recorded laps in Gold summary"
+              />
+
+              <StatCard
+                title="Fastest lap"
+                value={formatLapTime(fastestLapSeconds)}
+                description="Session benchmark lap time"
+              />
+
+              <StatCard
+                title="Avg best lap"
+                value={formatLapTime(avgBestLapSeconds)}
+                description="Mean fastest lap across all drivers"
               />
             </section>
 
             {loading ? (
               <p className="py-12 text-center text-gray-400">
-                Loading driver performance...
+                Loading Gold session analytics...
               </p>
             ) : (
               <>
@@ -124,7 +191,6 @@ function App() {
             )}
           </>
         )}
-
       </div>
     </main>
   );
