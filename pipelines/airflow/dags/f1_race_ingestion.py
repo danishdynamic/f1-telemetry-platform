@@ -176,16 +176,21 @@ def f1_race_ingestion():
         }
 
     @task
-    def run_spark_job(job_name: str):
+    def run_spark_job(
+        job_name: str,
+        year: int = None,
+        session_key: int = None,
+    ):
         client = docker.from_env()
-
-        # Find the long-running Spark worker.
         container = client.containers.get("f1-spark-worker")
 
-        result = container.exec_run(
-            ["python", f"/opt/spark/jobs/{job_name}"],
-            demux=True,
-        )
+        command = ["python", f"/opt/spark/jobs/{job_name}"]
+
+        # Pass session parameters to jobs that need them.
+        if year is not None and session_key is not None:
+            command.extend([str(year), str(session_key)])
+
+        result = container.exec_run(command, demux=True)
 
         stdout, stderr = result.output
 
@@ -197,7 +202,8 @@ def f1_race_ingestion():
 
         if result.exit_code != 0:
             raise RuntimeError(
-                f"Spark job {job_name} failed with exit code {result.exit_code}"
+                f"Spark job {job_name} failed with exit code "
+                f"{result.exit_code}"
             )
 
         logging.info("Spark job completed: %s", job_name)
@@ -225,7 +231,21 @@ def f1_race_ingestion():
         "gold_to_postgres.py"
     )
 
-    quality_result >> bronze_to_silver >> silver_to_gold >> gold_to_postgres
+    gold_validation = run_spark_job.override(
+        task_id="validate_gold_data"
+    )(
+        "validate_gold.py",
+        YEAR,
+        race_session_key,
+    )
+
+    (
+        quality_result
+        >> bronze_to_silver
+        >> silver_to_gold
+        >> gold_to_postgres
+        >> gold_validation
+    )
 
 
 f1_race_ingestion()
