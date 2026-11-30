@@ -17,6 +17,8 @@ This project focuses on engineering the telemetry data pipeline for Formula 1 ra
 
 ![Data Logs](public/validatedata_logs.png)
 
+![validation and finalise data](public/alltentask.png)
+
 ### Dashboard for telemetry data visualization
 
 ![Dashboard for telemetry data visualization](public/dashboard1.png)
