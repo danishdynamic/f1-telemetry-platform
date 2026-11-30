@@ -8,6 +8,11 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    PIPELINE_DB_HOST: postgres
+    PIPELINE_DB_PORT: 5432
+    PIPELINE_DB_NAME: ${POSTGRES_DB}
+    PIPELINE_DB_USER: ${POSTGRES_USER}
+    PIPELINE_DB_PASSWORD: ${POSTGRES_PASSWORD}
 
   volumes:
     - ./pipelines/airflow/dags:/opt/airflow/dags

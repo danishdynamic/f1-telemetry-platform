@@ -1,12 +1,16 @@
 import json
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import docker
 import pendulum
+import psycopg
 import requests
 from airflow.decorators import dag, task
+from airflow.operators.python import get_current_context
+from airflow.utils.trigger_rule import TriggerRule
 
 
 # Airflow containers reach FastAPI by its Compose service name.
@@ -23,6 +27,40 @@ def _extract_list(payload, key: str) -> list:
     return []
 
 
+def get_pipeline_db():
+    return psycopg.connect(
+        host=os.environ["PIPELINE_DB_HOST"],
+        port=os.environ["PIPELINE_DB_PORT"],
+        dbname=os.environ["PIPELINE_DB_NAME"],
+        user=os.environ["PIPELINE_DB_USER"],
+        password=os.environ["PIPELINE_DB_PASSWORD"],
+    )
+
+
+def update_pipeline_session(run_id: str, year: int, session_key: int):
+    with get_pipeline_db() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE pipeline_runs
+                SET year = %s, session_key = %s
+                WHERE run_id = %s
+                """,
+                (year, session_key, run_id),
+            )
+
+
+def _safe_count(cursor, query: str, params: tuple) -> int | None:
+    try:
+        cursor.execute(query, params)
+        row = cursor.fetchone()
+        return int(row[0]) if row and row[0] is not None else 0
+    except Exception as exc:
+        logging.warning("Count query skipped (%s): %s", query.strip(), exc)
+        cursor.connection.rollback()
+        return None
+
+
 @dag(
     dag_id="f1_race_ingestion",
     description="Sync F1 sessions, save bronze snapshots, ingest drivers and laps, validate data, and run Spark Bronze->Silver->Gold",
@@ -37,6 +75,30 @@ def _extract_list(payload, key: str) -> list:
     tags=["f1", "ingestion", "bronze", "spark"],
 )
 def f1_race_ingestion():
+
+    @task
+    def start_pipeline_run():
+        context = get_current_context()
+        run_id = context["dag_run"].run_id
+        dag_id = context["dag"].dag_id
+
+        with get_pipeline_db() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO pipeline_runs (
+                        run_id,
+                        dag_id,
+                        year,
+                        status
+                    )
+                    VALUES (%s, %s, %s, 'running')
+                    ON CONFLICT (run_id) DO NOTHING
+                    """,
+                    (run_id, dag_id, YEAR),
+                )
+
+        logging.info("Pipeline run started: %s", run_id)
 
     @task
     def sync_sessions():
@@ -76,6 +138,13 @@ def f1_race_ingestion():
         )
 
         session_key = latest_race["session_key"]
+
+        context = get_current_context()
+        update_pipeline_session(
+            context["dag_run"].run_id,
+            YEAR,
+            session_key,
+        )
 
         logging.info(
             "Selected race: %s, session_key=%s",
@@ -208,10 +277,166 @@ def f1_race_ingestion():
 
         logging.info("Spark job completed: %s", job_name)
 
+    @task(trigger_rule=TriggerRule.ALL_DONE)
+    def finalize_pipeline_run(session_key: int = None):
+        context = get_current_context()
+        dag_run = context["dag_run"]
+        run_id = dag_run.run_id
+
+        task_instances = dag_run.get_task_instances()
+        task_states = {
+            ti.task_id: ti.state
+            for ti in task_instances
+            if ti.task_id != "finalize_pipeline_run"
+        }
+
+        failed_tasks = sorted(
+            task_id
+            for task_id, state in task_states.items()
+            if state in ("failed", "upstream_failed")
+        )
+        status = "failed" if failed_tasks else "success"
+
+        silver_driver_count = None
+        silver_lap_count = None
+        gold_count = None
+
+        with get_pipeline_db() as connection:
+            with connection.cursor() as cursor:
+                if session_key is None:
+                    cursor.execute(
+                        "SELECT session_key FROM pipeline_runs WHERE run_id = %s",
+                        (run_id,),
+                    )
+                    row = cursor.fetchone()
+                    session_key = row[0] if row else None
+
+                sessions_count = _safe_count(
+                    cursor,
+                    "SELECT COUNT(*) FROM sessions WHERE year = %s",
+                    (YEAR,),
+                )
+
+                if session_key is not None:
+                    drivers_count = _safe_count(
+                        cursor,
+                        "SELECT COUNT(*) FROM drivers WHERE session_key = %s",
+                        (session_key,),
+                    )
+                    laps_count = _safe_count(
+                        cursor,
+                        "SELECT COUNT(*) FROM laps WHERE session_key = %s",
+                        (session_key,),
+                    )
+
+                    try:
+                        client = docker.from_env()
+                        container = client.containers.get("f1-spark-worker")
+                        result = container.exec_run(
+                            [
+                                "python",
+                                "/opt/spark/jobs/pipeline_metrics.py",
+                                str(YEAR),
+                                str(session_key),
+                            ],
+                            demux=True,
+                        )
+                        stdout, stderr = result.output
+
+                        if result.exit_code != 0:
+                            raise RuntimeError(
+                                f"Pipeline metrics failed: "
+                                f"{(stderr or b'').decode(errors='replace')}"
+                            )
+
+                        output = (stdout or b"").decode(errors="replace")
+                        logging.info("Spark metrics output:\n%s", output)
+
+                        for line in output.splitlines():
+                            if line.startswith("PIPELINE_METRICS="):
+                                metrics = json.loads(line.split("=", 1)[1])
+                                silver_driver_count = metrics["silver_driver_rows"]
+                                silver_lap_count = metrics["silver_lap_rows"]
+                                gold_count = metrics["gold_rows"]
+                                break
+                        else:
+                            raise RuntimeError(
+                                "PIPELINE_METRICS marker not found in Spark output"
+                            )
+                    except Exception as exc:
+                        logging.warning(
+                            "Unable to collect Spark pipeline metrics: %s",
+                            exc,
+                        )
+                else:
+                    drivers_count = None
+                    laps_count = None
+
+                silver_status = (
+                    "passed"
+                    if task_states.get("validate_silver_data") == "success"
+                    else "failed"
+                    if task_states.get("validate_silver_data")
+                    in ("failed", "upstream_failed")
+                    else None
+                )
+                gold_status = (
+                    "passed"
+                    if task_states.get("validate_gold_data") == "success"
+                    else "failed"
+                    if task_states.get("validate_gold_data")
+                    in ("failed", "upstream_failed")
+                    else None
+                )
+                error_message = (
+                    "Failed tasks: " + ", ".join(failed_tasks)
+                    if failed_tasks
+                    else None
+                )
+
+                cursor.execute(
+                    """
+                    UPDATE pipeline_runs
+                    SET
+                        status = %s,
+                        finished_at = NOW(),
+                        sessions_synced = %s,
+                        drivers_processed = %s,
+                        laps_processed = %s,
+                        silver_driver_rows = %s,
+                        silver_lap_rows = %s,
+                        gold_rows = %s,
+                        silver_validation_status = %s,
+                        gold_validation_status = %s,
+                        error_message = %s
+                    WHERE run_id = %s
+                    """,
+                    (
+                        status,
+                        sessions_count,
+                        drivers_count,
+                        laps_count,
+                        silver_driver_count,
+                        silver_lap_count,
+                        gold_count,
+                        silver_status,
+                        gold_status,
+                        error_message,
+                        run_id,
+                    ),
+                )
+
+        logging.info(
+            "Pipeline run finalized: %s, status=%s",
+            run_id,
+            status,
+        )
+
+    pipeline_started = start_pipeline_run()
     sessions_synced = sync_sessions()
     race_session_key = select_latest_race()
 
-    sessions_synced >> race_session_key
+    pipeline_started >> sessions_synced >> race_session_key
 
     bronze_snapshot = save_bronze_snapshot(race_session_key)
     ingestion_result = ingest_drivers_and_laps(race_session_key)
@@ -224,13 +449,19 @@ def f1_race_ingestion():
     bronze_to_silver = run_spark_job.override(task_id="bronze_to_silver")(
         "bronze_to_silver.py"
     )
+    silver_validation = run_spark_job.override(
+        task_id="validate_silver_data"
+    )(
+        "validate_silver.py",
+        YEAR,
+        race_session_key,
+    )
     silver_to_gold = run_spark_job.override(task_id="silver_to_gold")(
         "silver_to_gold.py"
     )
     gold_to_postgres = run_spark_job.override(task_id="gold_to_postgres")(
         "gold_to_postgres.py"
     )
-
     gold_validation = run_spark_job.override(
         task_id="validate_gold_data"
     )(
@@ -242,10 +473,13 @@ def f1_race_ingestion():
     (
         quality_result
         >> bronze_to_silver
+        >> silver_validation
         >> silver_to_gold
         >> gold_to_postgres
         >> gold_validation
     )
+
+    gold_validation >> finalize_pipeline_run(race_session_key)
 
 
 f1_race_ingestion()
