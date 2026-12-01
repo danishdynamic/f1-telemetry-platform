@@ -8,38 +8,36 @@ The project uses **OpenF1** as its data source, **Apache Airflow** for orchestra
 
 The platform follows a Bronze, Silver, and Gold data architecture.
 
-```text
-                 OpenF1 API
-                     |
-                     v
-              Apache Airflow
-               Orchestration
-                     |
-                     v
-              Bronze Layer
-             Raw JSON Data
-                     |
-                     v
-               PySpark
-                     |
-                     v
-              Silver Layer
-          Cleaned Parquet Data
-                     |
-                     v
-               PySpark
-                     |
-                     v
-               Gold Layer
-         Aggregated Analytics
-                     |
-                     v
-                PostgreSQL
-                     |
-                FastAPI
-                     |
-                     v
-              React Dashboard
+```mermaid
+flowchart TD
+    subgraph Ingestion["Ingestion & Orchestration"]
+        API["OpenF1 API"]
+        Airflow["Apache Airflow<br/>Orchestration"]
+    end
+
+    subgraph Lakehouse["Medallion Data Lakehouse"]
+        Bronze[("Bronze Layer<br/>Raw JSON Data")]
+        SparkSilver["PySpark<br/>Clean & Normalize"]
+        Silver[("Silver Layer<br/>Cleaned Parquet Data")]
+        SparkGold["PySpark<br/>Aggregate & Model"]
+        Gold[("Gold Layer<br/>Aggregated Analytics")]
+    end
+
+    subgraph Serving["Serving & Presentation"]
+        PG[("PostgreSQL")]
+        API_Srv["FastAPI"]
+        UI["React Dashboard"]
+    end
+
+    API --> Airflow
+    Airflow --> Bronze
+    Bronze --> SparkSilver
+    SparkSilver --> Silver
+    Silver --> SparkGold
+    SparkGold --> Gold
+    Gold --> PG
+    PG <--> API_Srv
+    API_Srv <--> UI
 ```
 
 ## Technology Stack
@@ -56,43 +54,56 @@ The platform follows a Bronze, Silver, and Gold data architecture.
 | Data Visualization | Recharts |
 | Containerization | Docker, Docker Compose |
 
-## Airflow Ingestion and PySpark Processing
+## Pipeline Orchestration & ETL Execution - Airflow Ingestion and PySpark Processing
 
-The pipeline orchestrates the ingestion, transformation, validation, and loading of Formula 1 data.
+Apache Airflow orchestrates the end-to-end medallion workflow triggering OpenF1 ingestion, PySpark transformations across Bronze/Silver/Gold layers, and final loading into PostgreSQL.
 
-![Airflow ingestion and PySpark processing](public/Airflow.png)
+**DAG Overview & Task Graph**
+![Apache Airflow DAG overview showing ingestion and PySpark tasks](public/Airflow.png)
 
-![Silver to Gold processing](public/Spark.png)
+**PySpark Transformations & Warehouse Load**
+- **Silver to Gold Aggregation:** Computes driver standings, lap averages, and sector splits in Parquet format.
+  ![PySpark job transforming Silver Parquet data into Gold aggregations](public/Spark.png)
+- **Gold to PostgreSQL Load:** Upserts validated analytical tables into PostgreSQL for low latency API queries.
+  ![PostgreSQL load task transferring Gold layer tables](public/GoldToPostgres.png)
 
-![Gold to PostgreSQL processing](public/GoldToPostgres.png)
+<details>
+<summary><strong>View Full Task Execution Timeline</strong></summary>
 
-![Full task processing](public/tasks.png)
+![Complete Airflow task execution grid](public/tasks.png)
 
-### Data Quality and Validation
+</details>
 
-Data quality checks are performed at different stages of the pipeline to ensure that the transformed data is reliable before it reaches the analytical database.
+---
 
-![Data Quality](public/data_validation.png)
+### Data Quality Gates
 
-![Data Logs](public/validatedata_logs.png)
+Automated validation checks run between medallion layers to catch schema drift, null lap times, and duplicate telemetry records before data reaches PostgreSQL.
 
-![Validation and finalise data](public/alltentask.png)
+![Data quality validation checks running within the pipeline](public/data_validation.png)
 
-## Dashboard and Analytics
+<details>
+<summary><strong>View Validation Logs & Completed 10 Task Run</strong></summary>
 
-The React dashboard consumes analytical data from the FastAPI backend and presents driver performance metrics and visualizations.
+**Validation Task Logs**
+![Airflow task logs confirming passed data quality assertions](public/validatedata_logs.png)
 
-Current analytics include:
+**End-to-End 10-Task Pipeline Run**
+![All ten Airflow pipeline and validation tasks marked successful](public/alltentask.png)
 
-- Driver performance rankings
-- Fastest lap and average lap times
-- Lap counts
-- Driver comparisons and time gaps
-- Sector performance analysis
+</details>
 
-![Dashboard for telemetry data visualization](public/dashboard1.png)
+---
 
-![Telemetry data visualization](public/dashboard2.png)
+## Telemetry & Performance Dashboard
+
+The React frontend queries the FastAPI service to render interactive race analytics, including driver rankings, fastest/average lap times, lap counts, time-gap comparisons, and sector breakdowns.
+
+**Driver Rankings & Lap Summary**
+![React dashboard showing driver performance rankings and lap time metrics](public/dashboard1.png)
+
+**Sector Breakdown & Telemetry Comparison**
+![React dashboard visualizing sector performance and driver time gaps](public/dashboard2.png)
 
 ## Project Structure
 

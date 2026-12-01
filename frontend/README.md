@@ -1,8 +1,6 @@
 # Formula 1 Analytics Dashboard
 
-The frontend is a React-based dashboard that visualizes Formula 1 driver performance and session analytics.
-
-It consumes data from the FastAPI backend and presents analytical results through interactive tables, metric cards, and charts.
+The frontend is a React based dashboard that visualizes Formula 1 driver performance and session analytics.It consumes data from the FastAPI backend and presents analytical results through interactive tables, metric cards, and charts.
 
 ## Technology Stack
 
@@ -92,7 +90,7 @@ FastAPI REST API
 PostgreSQL
 ```
 
-The service layer handles API requests and keeps data-fetching logic separate from the presentation components.
+The service layer handles API requests and keeps data fetching logic separate from the presentation components.
 
 ## Running the Frontend
 

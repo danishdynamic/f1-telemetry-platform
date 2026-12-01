@@ -71,7 +71,7 @@ All endpoints are prefixed with:
 | Method | Endpoint | Description |
 |---|---|---|
 | GET | `/gold/driver-performance?session_key={key}` | Retrieves aggregated driver performance |
-| GET | `/gold/session-summary?session_key={key}` | Retrieves session-level summary metrics |
+| GET | `/gold/session-summary?session_key={key}` | Retrieves session level summary metrics |
 
 ## Database Models
 
@@ -85,7 +85,7 @@ Current core tables include:
 - `gold_driver_performance` – Aggregated driver performance metrics.
 - `pipeline_runs` – Pipeline execution and observability records.
 
-The driver and lap tables use session-aware composite keys to identify records.
+The driver and lap tables use session aware composite keys to identify records.
 
 ## OpenF1 Integration
 

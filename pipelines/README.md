@@ -6,35 +6,35 @@ The pipeline follows a **Bronze → Silver → Gold** architecture, with Postgre
 
 ## Architecture
 
-```text
-OpenF1 API
-    |
-    v
-Apache Airflow DAG
-    |
-    v
-Bronze Layer
-Raw JSON Snapshots
-    |
-    v
-bronze_to_silver.py
-    |
-    v
-Silver Layer
-Cleaned Parquet
-    |
-    v
-silver_to_gold.py
-    |
-    v
-Gold Layer
-Aggregated Parquet
-    |
-    v
-gold_to_postgres.py
-    |
-    v
-PostgreSQL
+
+```mermaid
+flowchart TD
+    subgraph Source["Data Source & Orchestration"]
+        API["OpenF1 API"]
+        Airflow["Apache Airflow DAG"]
+    end
+
+    subgraph Medallion["Medallion Lakehouse (PySpark)"]
+        Bronze[("Bronze Layer<br/>Raw JSON Snapshots")]
+        B2S["bronze_to_silver.py"]
+        Silver[("Silver Layer<br/>Cleaned Parquet")]
+        S2G["silver_to_gold.py"]
+        Gold[("Gold Layer<br/>Aggregated Parquet")]
+    end
+
+    subgraph Warehouse["Serving Warehouse"]
+        G2P["gold_to_postgres.py"]
+        PG[("PostgreSQL")]
+    end
+
+    API --> Airflow
+    Airflow --> Bronze
+    Bronze --> B2S
+    B2S --> Silver
+    Silver --> S2G
+    S2G --> Gold
+    Gold --> G2P
+    G2P --> PG
 ```
 
 ## Directory Structure
